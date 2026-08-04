@@ -47,34 +47,45 @@ def play_local_shiritori(sketch_dict):
     prev_word = game_state["previous_word"]
     
     ollama_prompt = f"""
-    あなたは完全ローカルで動く絵しりとりゲームの審判兼対戦相手です。
-    前回の言葉（日本語）: 「{prev_word}」
-    ユーザーが描いた絵の認識結果（英語）: 「{user_eng_label}」
-    
-    以下の手順で処理し、指定のフォーマットで出力してください。
-    1. ユーザーの英語ラベルを自然な日本語の名詞に翻訳してください。
-    2. 前回の言葉の最後の文字から、ユーザーの日本語の最初の文字が始まっているか、また「ん」で終わっていないか判定してください。
-    3. 判定がOKの場合、次にStable Diffusionで画像生成するための「英語の単語（例: cat, car, house等）」を1つ考えてください。
-    
-    出力フォーマット（必ずこの形式で書いてください）：
+    You are a strict referee and player of a Japanese shiritori drawing game. 
+    Evaluate the user's input based on the rules below and output the result in Japanese.
+
+    [Game Status]
+    - Previous word (Japanese in hiragana): "{prev_word}"
+    - User's drawing recognition result (English): "{user_eng_label}"
+
+    [Rules]
+    1. Translate the English word "{user_eng_label}" into Japanese, and convert it entirely into **hiragana** (ひらがな).
+    2. Check if the first character of the translated hiragana word matches the last character of the previous word ("{prev_word}").
+    3. Check if the translated hiragana word ends with the character "ん" (n).
+    4. If all rules are satisfied, judge as "OK". Think of the NEXT word for the shiritori game in Japanese (**strictly in hiragana**, starting with the last character of the user's word). 
+    5. **CRITICAL RULE FOR THE NEXT WORD**: You MUST NOT choose a word that ends with the Japanese character "ん" (n). The next word must end with any character other than "ん". Also provide its English translation for image generation.
+    6. If rules are violated or the user's word ends with "ん", judge as "NG".
+
+    [Output Format - STRICTLY FOLLOW THIS IN JAPANESE]
     判定: [OK または NG]
-    ユーザーの言葉: [日本語の翻訳]
-    AIのメッセージ: [審判としてのコメントや次の指示]
-    次の英語単語: [画像生成用の英単語1つだけ]
+    ユーザーの言葉: [ひらがなに変換した単語]
+    AIのメッセージ: [判定の理由や、次の指示などのコメントを日本語で]
+    次の日本語単語: [次のしりとり用のお題。必ずひらがなで1つ。絶対に「ん」で終わらないこと]
+    次の英語単語: [Stable Diffusion用の英単語を1つだけ。例: lion]
     """
     
+    #ollamaに設定するモデル
     try:
-        response = ollama.chat(model='llama3.2', messages=[{'role': 'user', 'content': ollama_prompt}])
+        response = ollama.chat(model='gemma4', messages=[{'role': 'user', 'content': ollama_prompt}])
         ollama_reply = response['message']['content']
         
         # Ollamaの返答から「次の英語単語」を簡易的に抽出する処理
+        next_jp_word = prev_word # デフォルト（失敗時用）
         next_eng_word = "applicaiton" # デフォルト
         for line in ollama_reply.split('\n'):
-            if "次の英語単語:" in line:
+            if "次の日本語単語:" in line:
+                next_jp_word = line.replace("次の日本語単語:", "").strip()
+                next_jp_word = next_jp_word.replace("「", "").replace("」", "").strip()
+            elif "次の英語単語:" in line:
                 next_eng_word = line.replace("次の英語単語:", "").strip()
-                # 記号などを軽く掃除
                 next_eng_word = next_eng_word.replace("「", "").replace("」", "").strip()
-        
+
         # 4. Stable Diffusionで次の絵を生成
         print(f"Stable Diffusionで画像生成中: {next_eng_word} ...")
         # クオリティを上げるためのプロンプト調整
@@ -84,9 +95,9 @@ def play_local_shiritori(sketch_dict):
         # 画像を保存
         save_path = f"generated_images/next_{next_eng_word}.png"
         generated_image.save(save_path)
-        
-        # 状態を更新（簡易的に次の単語を英語から日本語にマッピングするか、Ollamaの結果を反映）
-        game_state["previous_word"] = next_eng_word  # 実運用では日本語に直すとよりスムーズです
+
+        # 5. 次回の判定のために「日本語の言葉」をゲームの状態に保存する
+        game_state["previous_word"] = next_jp_word
         
         return ollama_reply, game_state["previous_word"], generated_image
         
@@ -95,12 +106,15 @@ def play_local_shiritori(sketch_dict):
 
 # --- Gradio UIの構築 ---
 with gr.Blocks() as demo:
-    gr.Markdown("# 🎨 完全ローカル型・絵しりとりシステム")
-    gr.Markdown("（分類モデル ＋ Ollama ＋ Stable Diffusion）")
+    gr.Markdown("# 絵しりとりシステム")
+    #gr.Markdown("（分類モデル ＋ Ollama ＋ Stable Diffusion）")
     
     with gr.Row():
         with gr.Column():
-            sketchpad = gr.Sketchpad(label="ここに絵を描いてね", type="numpy")
+            sketchpad = gr.Sketchpad(
+                brush=gr.Brush(default_size = 10,default_color="#000000"),
+                label="ここに絵を描いてね", type="numpy"
+                )
             submit_btn = gr.Button("判定・次の絵を生成する", variant="primary")
         
         with gr.Column():
