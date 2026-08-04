@@ -100,7 +100,10 @@ with gr.Blocks() as demo:
     
     with gr.Row():
         with gr.Column():
-            sketchpad = gr.Sketchpad(label="ここに絵を描いてね", type="numpy")
+            sketchpad = gr.Sketchpad(
+                label="ここに絵を描いてね", type="numpy",
+                brush=gr.Brush(default_size = 10,default_color="#000000")
+                )
             submit_btn = gr.Button("判定・次の絵を生成する", variant="primary")
         
         with gr.Column():
