@@ -43,25 +43,39 @@ os.makedirs("generated_images", exist_ok=True)
 # ==========================================
 # 文字を正規化・調整するヘルパー関数
 # ==========================================
-def get_effective_last_char(word):
-    """
-    言葉の最後の文字を取得する（伸ばし棒や小文字を考慮）
-    例: 「ケーキ」なら「ー」の前の「き」を返す
-    """
-    if not word:
-        return ""
 
-    
-    # 小文字を大文字に変換するマップ（必要に応じて拡張）
-    small_to_big = {
+def normalize_char(char):
+    """
+    小文字や伸ばし棒、余計な記号の正規化のみ行う（濁点は消さない）
+    """
+    # 小文字の変換マップ（っ→つ、ゃ→や 等）
+    small_map = {
         'ぁ': 'あ', 'ぃ': 'い', 'ぅ': 'う', 'ぇ': 'え', 'ぉ': 'お',
         'っ': 'つ',
         'ゃ': 'や', 'ゅ': 'ゆ', 'ょ': 'よ',
         'ゎ': 'わ'
     }
+    if char in small_map:
+        char = small_map[char]
+    return char
 
-    # 濁点・半濁点の除去（清音に戻す）マップ
-    # 例: か行、さ行、た行、は行の濁点・半濁点
+def get_effective_last_char(word):
+    """
+    言葉の最後の有効な文字を取得する
+    """
+    if not word:
+        return ""
+    
+    last_char = word[-1]
+    
+    # 伸ばし棒「ー」なら1つ前の文字を見る
+    if last_char == "ー" and len(word) >= 2:
+        last_char = word[-2]
+        
+    return normalize_char(last_char)
+
+def remove_dakuten(char):
+    """ 比較のために一時的に濁点・半濁点を取る関数 """
     dakuten_map = {
         'が': 'か', 'ぎ': 'き', 'ぐ': 'く', 'げ': 'け', 'ご': 'こ',
         'ざ': 'さ', 'じ': 'し', 'ず': 'す', 'ぜ': 'せ', 'ぞ': 'そ',
@@ -69,22 +83,7 @@ def get_effective_last_char(word):
         'ば': 'は', 'び': 'ひ', 'ぶ': 'ふ', 'べ': 'へ', 'ぼ': 'ほ',
         'ぱ': 'は', 'ぴ': 'ひ', 'ぷ': 'ふ', 'ぺ': 'へ', 'ぽ': 'ほ'
     }
-    
-    last_char = word[-1]
-
-    if last_char in dakuten_map:
-        last_char = dakuten_map[last_char]
-
-    
-    # もし「ー」や小文字で終わっている場合は、前の文字を見るか大文字にする
-    if last_char == "ー" and len(word) >= 2:
-        last_char = word[-2]
-    
-    # それでも小文字なら大文字に変換
-    if last_char in small_to_big:
-        last_char = small_to_big[last_char]
-        
-    return last_char
+    return dakuten_map.get(char, char)
 
 def play_shiritori(sketch_dict):
     global game_state
@@ -117,22 +116,28 @@ def play_shiritori(sketch_dict):
         return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 「ん」で終わる言葉（{user_hira}）なのでゲームオーバーです！別の絵を描いてね。", prev_hira, None
 
     #るで始まる言葉がないので
-    """
+    
     if user_hira.endswith("る"):
-            return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 「る」で終わる言葉（{user_hira}）なので私の負けです！", prev_hira, None
-    """
+            return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 「る」で終わる言葉（{user_hira}）が思いつかないので私の負けです！", prev_hira, None
+    
     
     # ② 前回の最後の文字から始まっているか
-    #last_char = prev_hira[-1]
-    # 小文字や長音の調整（例: 「とけい」なら「い」、「しーそー」などの対策が必要ならここを調整）
-    first_char = user_hira[0]
+    # 前回の有効な最後の文字
+    required_char = get_effective_last_char(prev_hira)
+    # ユーザーの最初の文字
+    user_first_char = normalize_char(user_hira[0])
 
 # ② 前回の実質的な最後の文字を取得
-    required_char = get_effective_last_char(prev_hira)
-
+    # 厳密に一致するか、あるいは「濁点を無視した状態」で一致するかを判定
+    is_match = (user_first_char == required_char) or (remove_dakuten(user_first_char) == remove_dakuten(required_char))
     
+    if not is_match:
+        return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 前回の最後の文字「{required_char}」から始まっていません！（「{user_first_char}」から始まっています）", prev_hira, None
+
+    """
     if first_char != required_char:
         return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 前回の最後の文字「{required_char}」から始まっていません！（{first_char}から始まっています）", prev_hira, None
+    """
     
     # ==========================================
     # 4. 判定OK！ 次のお題をデータベースから自動選出
