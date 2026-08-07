@@ -7,6 +7,7 @@ from transformers import pipeline
 from diffusers import StableDiffusionPipeline
 from word_lists import word_database
 import sys
+import threading
 
 
 print("1/2: スケッチ分類モデルをロード中...")
@@ -30,6 +31,8 @@ start_word = [
         item for item in word_database 
         if not item["hira"].endswith("ん") and not item['hira'].endswith("る")
     ]
+
+#INITIAL_WORD = random.choise(start_word)
 
 # ゲームの状態管理（最初のお題）
 game_state = {
@@ -170,6 +173,22 @@ def play_shiritori(sketch_dict):
     
     return ai_msg, next_info["hira"], generated_image
 
+# お題をリセットする関数
+def reset_game():
+    global game_state
+    game_state["current_word"] = random.choice(start_word)
+    msg = "お題をリセットしました！最初からもう一度しりとりをどうぞ。"
+
+    hira_str = str( game_state["current_word"]["hira"])
+    return msg, hira_str, None
+
+# 終了ボタンが押されたときの処理
+def stop_application():
+    print("アプリケーションを終了します...")
+    # ブラウザ向けにタブを閉じるスクリプトやメッセージを返しつつ、Pythonのプロセスを強制終了
+    os._exit(0)
+
+
 # --- Gradio UIの構築 ---
 with gr.Blocks() as demo:
     gr.Markdown("# 絵しりとり")
@@ -180,7 +199,12 @@ with gr.Blocks() as demo:
                 brush=gr.Brush(default_size = 10,default_color="#000000"),
                 label="ここに絵を描いてね", type="numpy"
                 )
-            submit_btn = gr.Button("判定・次の絵を生成する", variant="primary")
+            with gr.Row():
+                submit_btn = gr.Button("判定・次のお題を生成する", variant="primary")
+                reset_btn = gr.Button("お題をリセット", variant="secondary")
+
+            # プログラム終了ボタン
+            exit_btn = gr.Button("プログラムを終了する", variant="stop")
         
         with gr.Column():
             current_target = gr.Textbox(label="現在のお題のキーワード（ひらがな）", value=game_state["current_word"]["hira"])
@@ -192,6 +216,20 @@ with gr.Blocks() as demo:
         fn=play_shiritori, 
         inputs=sketchpad, 
         outputs=[output_box, current_target]#,ai_image_output]
+    )
+
+    # お題をリセットするボタン
+    reset_btn.click(
+        fn=reset_game,
+        inputs=None,
+        outputs=[output_box, current_target]
+    )
+
+    # プログラムを終了するボタン
+    exit_btn.click(
+        fn=stop_application,
+        inputs=None,
+        outputs=None
     )
 
 
