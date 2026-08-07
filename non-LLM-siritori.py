@@ -6,6 +6,8 @@ from PIL import Image
 from transformers import pipeline
 from diffusers import StableDiffusionPipeline
 from word_lists import word_database
+import sys
+
 
 print("1/2: スケッチ分類モデルをロード中...")
 sketch_classifier = pipeline("image-classification", model="kmewhort/beit-sketch-classifier")
@@ -19,23 +21,18 @@ pipe = StableDiffusionPipeline.from_pretrained(
 if torch.cuda.is_available():
     pipe = pipe.to("cuda")
 
-# ==========================================
-# 辞書データ（日本語のひらがな、Quick, Draw!の英語ラベル、画像生成用プロンプトのセット）
-# 必要に応じてここを自由に追加・変更できます
-# ==========================================
-
 
 # 英語ラベルから日本語データベースの項目を引くためのマッピング辞書
 eng_to_word_info = {item["eng"]: item for item in word_database}
 
 start_word = [
         item for item in word_database 
-        if not item["hira"].endswith("ん")
+        if not item["hira"].endswith("ん") and not item['hira'].endswith("る")
     ]
 
 # ゲームの状態管理（最初のお題）
 game_state = {
-    "current_word": random.choice(start_word) # 最初をここできめる
+    "current_word": random.choice(start_word) # 最初のことばをここできめる
 }
 
 os.makedirs("generated_images", exist_ok=True)
@@ -111,7 +108,7 @@ def play_shiritori(sketch_dict):
     # 3. Pythonによる厳格なしりとり判定
     # ==========================================
     
-    # ①「ん」で終わっていないか
+    #「ん」で終わっていないか
     if user_hira.endswith("ん"):
         return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 「ん」で終わる言葉（{user_hira}）なのでゲームオーバーです！別の絵を描いてね。", prev_hira, None
 
@@ -121,23 +118,19 @@ def play_shiritori(sketch_dict):
             return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 「る」で終わる言葉（{user_hira}）が思いつかないので私の負けです！", prev_hira, None
     
     
-    # ② 前回の最後の文字から始まっているか
+    # 前回の最後の文字から始まっているか
     # 前回の有効な最後の文字
     required_char = get_effective_last_char(prev_hira)
     # ユーザーの最初の文字
     user_first_char = normalize_char(user_hira[0])
 
-# ② 前回の実質的な最後の文字を取得
+    #前回の実質的な最後の文字を取得
     # 厳密に一致するか、あるいは「濁点を無視した状態」で一致するかを判定
     is_match = (user_first_char == required_char) or (remove_dakuten(user_first_char) == remove_dakuten(required_char))
     
     if not is_match:
         return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 前回の最後の文字「{required_char}」から始まっていません！（「{user_first_char}」から始まっています）", prev_hira, None
 
-    """
-    if first_char != required_char:
-        return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 前回の最後の文字「{required_char}」から始まっていません！（{first_char}から始まっています）", prev_hira, None
-    """
     
     # ==========================================
     # 4. 判定OK！ 次のお題をデータベースから自動選出
@@ -148,14 +141,14 @@ def play_shiritori(sketch_dict):
     # データベースの中から「次の文字から始まり、かつ『ん』で終わらないもの」を候補としてフィルタリング
     candidates = [
         item for item in word_database 
-        if item["hira"].startswith(user_last_char) and not item["hira"].endswith("ん")
+        if ((item["hira"].startswith(get_effective_last_char(user_last_char)) or item["hira"].startswith(remove_dakuten(get_effective_last_char(user_last_char)))) and not item["hira"].endswith("ん"))
     ]
     
     if not candidates:
         # もしつながる言葉がデータベースになかった場合（あるいはすべて使い切った場合など）
         # ダミーとして適当な言葉を選ぶか、ゲームクリアにする
-        next_info = {"hira": "りんご", "eng": "apple"}
-        ai_msg = f"判定: OK！\nユーザーの言葉: {user_hira}\nAIのメッセージ: すごい！綺麗につながりました！しかし次の言葉の在庫が切れたので「りんご」に戻ります。"
+        next_info = random.choice(start_word)
+        ai_msg = f"判定: OK！\nユーザーの言葉: {user_hira}\nAIのメッセージ: もう思いつきません!あなたの勝ちです!"
     else:
         # 候補の中からランダムに1つ選ぶ
         next_info = random.choice(candidates)
@@ -178,8 +171,7 @@ def play_shiritori(sketch_dict):
 
 # --- Gradio UIの構築 ---
 with gr.Blocks() as demo:
-    gr.Markdown("# 🎨 完全ローカル型・絵しりとり（Python完全制御版）")
-    gr.Markdown("プログラムが確実に文字のつながりを判定し、辞書から次の絵を自動生成します！")
+    gr.Markdown("# 絵しりとり")
     
     with gr.Row():
         with gr.Column():
@@ -192,13 +184,16 @@ with gr.Blocks() as demo:
         with gr.Column():
             current_target = gr.Textbox(label="現在のお題のキーワード（ひらがな）", value=game_state["current_word"]["hira"])
             output_box = gr.Textbox(label="判定結果・AIのメッセージ", lines=6)
-            ai_image_output = gr.Image(label="AIが描いた次の絵（Stable Diffusion）")
+            #ai_image_output = gr.Image(label="AIが描いた次の絵（Stable Diffusion）")
+            
     
     submit_btn.click(
         fn=play_shiritori, 
         inputs=sketchpad, 
-        outputs=[output_box, current_target, ai_image_output]
+        outputs=[output_box, current_target]#,ai_image_output]
     )
 
+
 if __name__ == "__main__":
-    demo.launch(inbrowser=True)
+    demo.launch(inbrowser=True,share = True)
+    #demo.launch(server_name="0.0.0.0", server_port=7860)
