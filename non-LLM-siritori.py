@@ -12,6 +12,7 @@ import sys
 print("1/2: スケッチ分類モデルをロード中...")
 sketch_classifier = pipeline("image-classification", model="kmewhort/beit-sketch-classifier")
 
+
 print("2/2: 画像生成モデル（Stable Diffusion）をロード中...")
 sd_model_id = "runwayml/stable-diffusion-v1-5"
 pipe = StableDiffusionPipeline.from_pretrained(
