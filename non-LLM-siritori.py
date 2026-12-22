@@ -4,24 +4,10 @@ import random
 import torch
 from PIL import Image
 from transformers import pipeline
-from diffusers import StableDiffusionPipeline
 from word_lists import word_database
-import sys
-import threading
-
 
 print("1/2: スケッチ分類モデルをロード中...")
 sketch_classifier = pipeline("image-classification", model="kmewhort/beit-sketch-classifier")
-
-
-print("2/2: 画像生成モデル（Stable Diffusion）をロード中...")
-sd_model_id = "runwayml/stable-diffusion-v1-5"
-pipe = StableDiffusionPipeline.from_pretrained(
-    sd_model_id, 
-    torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
-)
-if torch.cuda.is_available():
-    pipe = pipe.to("cuda")
 
 
 # 英語ラベルから日本語データベースの項目を引くためのマッピング辞書
@@ -161,17 +147,8 @@ def play_shiritori(sketch_dict):
     # 状態を更新
     game_state["current_word"] = next_info
     
-    # ==========================================
-    # 5. Stable Diffusionで次の絵を生成
-    # ==========================================
-    print(f"Stable Diffusionで画像生成中: {next_info['eng']} ...")
-    prompt = f"a cute sketch of {next_info['eng']}, white background, simple line art"
-    generated_image = pipe(prompt, num_inference_steps=25).images[0]
-    
-    save_path = f"generated_images/next_{next_info['eng']}.png"
-    generated_image.save(save_path)
-    
-    return ai_msg, next_info["hira"], generated_image
+       
+    return ai_msg, next_info["hira"]
 
 # お題をリセットする関数
 def reset_game():
@@ -180,13 +157,8 @@ def reset_game():
     msg = "お題をリセットしました！最初からもう一度しりとりをどうぞ。"
 
     hira_str = str( game_state["current_word"]["hira"])
-    return msg, hira_str, None
+    return msg, hira_str
 
-# 終了ボタンが押されたときの処理
-def stop_application():
-    print("アプリケーションを終了します...")
-    # ブラウザ向けにタブを閉じるスクリプトやメッセージを返しつつ、Pythonのプロセスを強制終了
-    os._exit(0)
 
 
 # --- Gradio UIの構築 ---
@@ -203,9 +175,7 @@ with gr.Blocks() as demo:
                 submit_btn = gr.Button("判定・次のお題を生成する", variant="primary")
                 reset_btn = gr.Button("お題をリセット", variant="secondary")
 
-            # プログラム終了ボタン
-            exit_btn = gr.Button("プログラムを終了する", variant="stop")
-        
+          
         with gr.Column():
             current_target = gr.Textbox(label="現在のお題のキーワード（ひらがな）", value=game_state["current_word"]["hira"])
             output_box = gr.Textbox(label="判定結果・AIのメッセージ", lines=6)
@@ -225,13 +195,7 @@ with gr.Blocks() as demo:
         outputs=[output_box, current_target]
     )
 
-    # プログラムを終了するボタン
-    exit_btn.click(
-        fn=stop_application,
-        inputs=None,
-        outputs=None
-    )
-
+ 
 
 if __name__ == "__main__":
     demo.launch(inbrowser=True,share = True)
