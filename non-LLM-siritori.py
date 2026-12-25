@@ -6,7 +6,7 @@ from PIL import Image
 from transformers import pipeline
 from word_lists import word_database
 
-print("1/2: スケッチ分類モデルをロード中...")
+print("スケッチ分類モデルをロード中...")
 sketch_classifier = pipeline("image-classification", model="kmewhort/beit-sketch-classifier")
 
 
@@ -72,131 +72,115 @@ def remove_dakuten(char):
     }
     return dakuten_map.get(char, char)
 
-def play_shiritori(sketch_dict):
-    global game_state
-    
-    if sketch_dict is None or "composite" not in sketch_dict:
-        return "絵を描いてください！", game_state["current_word"]["hira"], None
-    
-    # 1. ユーザーの絵を分類
-    img = Image.fromarray(sketch_dict["composite"].astype('uint8'))
-    classification_results = sketch_classifier(img)
-    user_eng_label = classification_results[0]['label'].lower()
-    print(f"分類モデルの認識結果(英語): {user_eng_label}")
-    
-    # 2. 認識された英語がデータベースにあるか確認
-    if user_eng_label not in eng_to_word_info:
-        return f"判定: NG\nAIのメッセージ: 「{user_eng_label}」は辞書に登録されていないか、うまく認識できませんでした。別の絵を描いてみてください！", game_state["current_word"]["hira"], None
-    
-    user_word_info = eng_to_word_info[user_eng_label]
-    user_hira = user_word_info["hira"]
-    
-    prev_info = game_state["current_word"]
-    prev_hira = prev_info["hira"]
-    
-    # ==========================================
-    # 3. Pythonによる厳格なしりとり判定
-    # ==========================================
-    
-    #「ん」で終わっていないか
-    if user_hira.endswith("ん"):
-        return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 「ん」で終わる言葉（{user_hira}）なのでゲームオーバーです！別の絵を描いてね。", prev_hira, None
 
-    #るで始まる言葉がないので
-    
-    if user_hira.endswith("る"):
-            return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 「る」で終わる言葉（{user_hira}）が思いつかないので私の負けです！", prev_hira, None
-    
-    
-    # 前回の最後の文字から始まっているか
-    # 前回の有効な最後の文字
-    required_char = get_effective_last_char(prev_hira)
-    # ユーザーの最初の文字
-    user_first_char = normalize_char(user_hira[0])
-
-    #前回の実質的な最後の文字を取得
-    # 厳密に一致するか、あるいは「濁点を無視した状態」で一致するかを判定
-    is_match = (user_first_char == required_char) or (remove_dakuten(user_first_char) == remove_dakuten(required_char))
-    
-    if not is_match:
-        return f"判定: NG\nユーザーの言葉: {user_hira}\nAIのメッセージ: 前回の最後の文字「{required_char}」から始まっていません！（「{user_first_char}」から始まっています）", prev_hira, None
-
-    
-    # ==========================================
-    # 4. 判定OK！ 次のお題をデータベースから自動選出
-    # ==========================================
-    # ユーザーが答えた言葉の最後の文字
-    user_last_char = user_hira[-1]
-    
-    # データベースの中から「次の文字から始まり、かつ『ん』で終わらないもの」を候補としてフィルタリング
-    candidates = [
-        item for item in word_database 
-        if ((item["hira"].startswith(get_effective_last_char(user_last_char)) or item["hira"].startswith(remove_dakuten(get_effective_last_char(user_last_char)))) and not item["hira"].endswith("ん"))
+def next_candidates(word):
+    """word の次に続けられる単語の一覧（「ん」で終わる単語は除く）"""
+    last = remove_dakuten(get_effective_last_char(word))
+    return [
+        item for item in word_database
+        if remove_dakuten(normalize_char(item["hira"][0])) == last
+        and not item["hira"].endswith("ん")
     ]
-    
-    if not candidates:
-        # もしつながる言葉がデータベースになかった場合（あるいはすべて使い切った場合など）
-        # ダミーとして適当な言葉を選ぶか、ゲームクリアにする
-        next_info = random.choice(start_word)
-        ai_msg = f"判定: OK！\nユーザーの言葉: {user_hira}\nAIのメッセージ: もう思いつきません!あなたの勝ちです!"
+
+WIN_COUNT = 3  # 正解数がこれを超えたら勝ち
+
+# 最初のお題は、続く言葉があるものから選ぶ
+start_word = [w for w in start_word if next_candidates(w["hira"])]
+game_state = {"current_word": random.choice(start_word), "correct": 0, "win_reason": None}
+
+def play_shiritori(sketch_dict):
+    current = game_state["current_word"]["hira"]
+
+    if sketch_dict is None or sketch_dict.get("composite") is None:
+        return "絵を描いてください！", current
+
+    img = Image.fromarray(sketch_dict["composite"].astype("uint8"))
+    label = sketch_classifier(img)[0]["label"].lower()
+    print(f"分類モデルの認識結果(英語): {label}")
+
+    if label not in eng_to_word_info:
+        return f"判定: NG\n「{label}」は辞書にありません。別の絵を描いてね。", current
+
+    user_hira = eng_to_word_info[label]["hira"]
+
+    if user_hira.endswith("ん"):
+        return f"判定: NG\n「{user_hira}」は「ん」で終わります。別の絵を描いてね。", current
+
+    required = get_effective_last_char(current)
+    if remove_dakuten(normalize_char(user_hira[0])) != remove_dakuten(required):
+        return f"判定: NG\n「{user_hira}」は「{required}」から始まっていません。", current
+
+    # ここから正解
+    game_state["correct"] += 1
+    count = game_state["correct"]
+    message = f"判定: OK！ あなたの言葉: {user_hira}（正解数: {count}）"
+
+    candidates = next_candidates(user_hira)
+    if candidates:
+        next_word = random.choice(candidates)["hira"]
+        game_state["current_word"] = {"hira": next_word}
+        message += f"\n次は「{next_word}」です。"
     else:
-        # 候補の中からランダムに1つ選ぶ
-        next_info = random.choice(candidates)
-        ai_msg = f"判定: OK！\nユーザーの言葉: {user_hira}\nAIのメッセージ: ばっちりつながりました！次は「{next_info['hira']}」です。"
-    
-    # 状態を更新
-    game_state["current_word"] = next_info
-    
-       
-    return ai_msg, next_info["hira"]
+        next_word = current
+        game_state["win_reason"] = "AIは次の言葉を思いつきません！"
 
-# お題をリセットする関数
+    if count > WIN_COUNT:
+        game_state["win_reason"] = f"{count}回正解しました！"
+    elif candidates and not next_candidates(next_word):
+        game_state["win_reason"] = f"AIの「{next_word}」に続く言葉がありません！"
+
+    return message, next_word
+
 def reset_game():
-    global game_state
     game_state["current_word"] = random.choice(start_word)
-    msg = "お題をリセットしました！最初からもう一度しりとりをどうぞ。"
+    game_state["correct"] = 0
+    game_state["win_reason"] = None
+    return "最初からスタート！", game_state["current_word"]["hira"]
 
-    hira_str = str( game_state["current_word"]["hira"])
-    return msg, hira_str
+def show_screen():
+    """勝っていたら勝利画面、そうでなければゲーム画面を表示する"""
+    reason = game_state["win_reason"]
+    won = reason is not None
+    text = f"# 🎉 あなたの勝ち！\n## {reason}" if won else ""
+    return gr.update(visible=not won), gr.update(visible=won), text
 
-
-
-# --- Gradio UIの構築 ---
+# --- 画面 ---
 with gr.Blocks() as demo:
     gr.Markdown("# 絵しりとり")
-    
-    with gr.Row():
+
+    with gr.Row() as game_area:
         with gr.Column():
             sketchpad = gr.Sketchpad(
-                brush=gr.Brush(default_size = 10,default_color="#000000"),
+                brush=gr.Brush(default_size=10, default_color="#000000"),
                 label="ここに絵を描いてね", type="numpy"
-                )
+            )
             with gr.Row():
-                submit_btn = gr.Button("判定・次のお題を生成する", variant="primary")
-                reset_btn = gr.Button("お題をリセット", variant="secondary")
-
-          
+                submit_btn = gr.Button("判定する", variant="primary")
+                reset_btn = gr.Button("お題をリセット")
         with gr.Column():
-            current_target = gr.Textbox(label="現在のお題のキーワード（ひらがな）", value=game_state["current_word"]["hira"])
-            output_box = gr.Textbox(label="判定結果・AIのメッセージ", lines=6)
-            #ai_image_output = gr.Image(label="AIが描いた次の絵（Stable Diffusion）")
-            
-    
-    submit_btn.click(
-        fn=play_shiritori, 
-        inputs=sketchpad, 
-        outputs=[output_box, current_target]#,ai_image_output]
-    )
+            current_target = gr.Textbox(label="現在のお題", value=game_state["current_word"]["hira"])
+            output_box = gr.Textbox(label="判定結果", lines=6)
+            gr.Textbox(
+                label="ルール",
+                value="\n".join([
+                    "・お題の最後の文字から始まるものを描いて「判定する」を押してね",
+                    "・濁点・半濁点の違いはOK（例：「か」と「が」）",
+                    "・小さい文字は大きい文字、「ー」で終わる言葉はその前の文字でつなぐよ",
+                    "・「ん」で終わる言葉はNG（描き直せます）",
+                    f"・{WIN_COUNT + 1}回正解するか、AIの言葉に続く言葉がなくなったら勝ち！",
+                ]),
+                lines=5,
+                interactive=False,  # 利用者は書き換えられない
+            )
 
-    # お題をリセットするボタン
-    reset_btn.click(
-        fn=reset_game,
-        inputs=None,
-        outputs=[output_box, current_target]
-    )
+    with gr.Column(visible=False) as win_area:
+        win_text = gr.Markdown()
+        again_btn = gr.Button("もう一度遊ぶ", variant="primary")
 
- 
+    screens = [game_area, win_area, win_text]
+    submit_btn.click(play_shiritori, sketchpad, [output_box, current_target]).then(show_screen, None, screens)
+    reset_btn.click(reset_game, None, [output_box, current_target]).then(show_screen, None, screens)
+    again_btn.click(reset_game, None, [output_box, current_target]).then(show_screen, None, screens)
 
 if __name__ == "__main__":
-    demo.launch(inbrowser=True,share = True)
-    #demo.launch(server_name="0.0.0.0", server_port=7860)
+    demo.launch()
