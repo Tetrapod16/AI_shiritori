@@ -1,1 +1,1 @@
-# opencampus_26
+# AI_shiritori
