@@ -25,7 +25,7 @@ game_state = {
     "current_word": random.choice(start_word) # 最初のことばをここできめる
 }
 
-os.makedirs("generated_images", exist_ok=True)
+#os.makedirs("generated_images", exist_ok=True)
 
 # ==========================================
 # 文字を正規化・調整するヘルパー関数
